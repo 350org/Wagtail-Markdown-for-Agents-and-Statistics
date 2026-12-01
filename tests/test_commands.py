@@ -1,6 +1,7 @@
 """Operator scopes, read-only planning and managed publication commands (#24)."""
 
 import json
+import re
 from io import StringIO
 
 import pytest
@@ -707,3 +708,45 @@ def test_cleanup_of_a_deleted_site_ignores_cached_checks(setup, settings, client
     Site.objects.filter(pk=site_id).delete()
     writer.delete_stale(site_id)
     assert not ExportArtifact.objects.filter(scope__site_id=site_id, page_id=None).exists()
+
+
+def test_generate_reports_each_page_build_time_and_the_slowest(setup, monkeypatch):
+    """Each generated page carries its build time; each site ends with the
+    average and the slowest pages, index pages included (#100)."""
+    from wagtail_markdown_agents.management.commands import agentmd_generate
+
+    writer, site, home = setup
+    section = article(home, "section")
+    leaves = [article(section, f"leaf-{number}") for number in range(6)]
+    ticks = iter(range(1000))
+    monkeypatch.setattr(agentmd_generate, "perf_counter", lambda: next(ticks) / 100)
+    from wagtail_markdown_agents.export import indexes
+
+    monkeypatch.setattr(indexes, "perf_counter", lambda: next(ticks) / 100)
+    output = run("agentmd_generate", "--force")
+    for leaf in leaves:
+        assert re.search(
+            rf"^Page {leaf.pk}: generated example\.org/section/leaf-\d\.md \(\d+\.\d\ds\)$",
+            output,
+            re.M,
+        ), output
+    for index in (home, section):
+        assert re.search(rf"^Page {index.pk}: generated \(\d+\.\d\ds\)$", output, re.M), output
+    summary = re.search(
+        r"^example\.org: (\d+\.\d\d)s per page on average\. Slowest: (.+)$", output, re.M
+    )
+    assert summary, output
+    slowest = summary.group(2).split(", ")
+    assert len(slowest) == 5
+    times = [float(re.fullmatch(r"\d+ \((\d+\.\d\d)s\)", item).group(1)) for item in slowest]
+    assert times == sorted(times, reverse=True)
+
+
+def test_generate_times_nothing_when_every_page_is_current(setup):
+    writer, site, home = setup
+    article(home, "article")
+    run("agentmd_generate")
+    output = run("agentmd_generate")
+    assert "generated=0" in output
+    assert "per page on average" not in output
+    assert not re.search(r"\(\d+\.\d\ds\)", output), output

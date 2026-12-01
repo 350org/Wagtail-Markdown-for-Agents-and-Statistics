@@ -2,6 +2,7 @@
 
 from contextlib import suppress
 from pathlib import PurePosixPath
+from time import perf_counter
 
 from django.db.models import Q
 from django.urls import Resolver404, resolve
@@ -38,6 +39,9 @@ class IndexGenerator:
     def __init__(self, writer=None, *, urlconf=None):
         self.writer = writer or FileWriter()
         self.urlconf = urlconf
+        #: Seconds each page took to build in ``generate``, by page id, so
+        #: ``agentmd_generate`` can report its index pages' times (#100).
+        self.timings = {}
 
     def generate(self, site_id, *, page_ids=(), exclude_page_ids=()):
         """Rebuild page indexes, then standalone directory indexes, after commit.
@@ -106,6 +110,7 @@ class IndexGenerator:
             )
         )
         for path, page in candidates:
+            started = perf_counter()
             token = self.writer.begin(page, depends_on_site=True, dependency_state=baseline)
             self._check_listing(token, listed_version)
             navigation, linked = "", ()
@@ -133,6 +138,7 @@ class IndexGenerator:
                 lists=[entry.page_id for entry in linked]
                 + frontmatter.hierarchy_page_ids(_published_page(page)),
             )
+            self.timings[record.page_id] = perf_counter() - started
             listed_version += 1
             # The publication replaced any earlier export of this page.
             listed.pop(record.page_id, None)

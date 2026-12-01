@@ -75,6 +75,19 @@ can additionally rewrite parent/root page indexes. Empty leaf bodies are skipped
 with their reason, never counted as successful exports. Even if every selected page
 is current, missing discovery files trigger a site finalisation.
 
+Each generated page's line ends with how long it took to build, and each site with
+its average time per generated page and its five slowest pages (#100):
+
+```text
+Page 123: generated example.org/blog/post.md (0.08s)
+Page 42: generated (0.42s)
+example.org: 0.04s per page on average. Slowest: 42 (0.42s), 456 (0.31s), 7 (0.12s), 9 (0.09s), 123 (0.08s)
+```
+
+A page index's time is its share of the site's finalisation. Pages skipped as
+current are not timed, so a run that changes nothing prints no summary. Use these
+with `time python manage.py agentmd_generate` to see where a slow run's time goes.
+
 A page failure is reported with its ID and does not stop independent sites. The
 failed site's pending indexes and manifest are not finalised as a successful batch.
 Already-published pages remain available when their state is current. Discovery
