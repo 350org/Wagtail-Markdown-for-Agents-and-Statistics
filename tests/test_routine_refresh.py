@@ -15,7 +15,7 @@ from django.core.management import call_command
 from django.db import connection
 from wagtail.models import PageViewRestriction, Site
 
-from tests import test_lifecycle
+from tests import test_lifecycle, test_multilingual
 from tests.test_indexes import article, read
 from tests.test_page_rendering import split_document
 from wagtail_markdown_agents.export.indexes import IndexBatch, IndexGenerator
@@ -27,6 +27,7 @@ from wagtail_markdown_agents.models import ExportArtifact, ExportScope
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.export_lifecycle]
 setup = test_lifecycle.setup
+translated = test_multilingual.translated
 
 DISCOVERY = ("example.org/llms.txt", "example.org/manifest.json")
 
@@ -559,3 +560,42 @@ def test_a_leaf_linking_to_an_index_reads_no_whole_site(setup, quiet, monkeypatc
     assert "](http://example.org/markdown/section-1/index.md)" in output, output
     assert "](http://example.org/markdown/index.md)" in output, output
     assert "](http://example.org/markdown/llms.txt)" in output, output
+
+
+@pytest.fixture
+def multilingual(translated, settings):
+    """The translated site, finalised once, with automatic refreshes on (#92)."""
+    writer, site, home, page, french_home, french_page = translated
+    call_command("agentmd_generate", site=site.hostname)
+    settings.WAGTAIL_MARKDOWN_AGENTS = {**settings.WAGTAIL_MARKDOWN_AGENTS, "AUTO_GENERATE": True}
+    return translated
+
+
+def test_renaming_a_top_level_page_in_a_language_tree_refreshes_its_index(
+    multilingual, monkeypatch
+):
+    writer, site, home, page, french_home, french_page = multilingual
+    kept = files(("example.org/index.md", "example.org/fr/index.md", *DISCOVERY))
+    counts = measure(monkeypatch, lambda: republish(page, "Renamed article"))
+    # The page, then the index of the language tree it sits at the top of.
+    # llms.txt and the root listing name the language homes, not this page.
+    assert counts["published"] == ["example.org/en/article.md", "example.org/en/index.md"]
+    assert counts["site_scans"] == 0, counts
+    assert "Renamed article" in read(writer, "example.org/en/index.md")
+    assert files(kept) == kept
+
+
+def test_a_new_top_level_page_in_a_language_tree_is_listed_at_once(multilingual):
+    writer, site, home, page, french_home, french_page = multilingual
+    french = article(french_home, "nouvelle", title="Nouvelle page")
+    french.save_revision().publish()
+    assert "/markdown/fr/nouvelle.md" in read(writer, "example.org/fr/index.md")
+    assert "Nouvelle page" not in read(writer, "example.org/en/index.md")
+
+
+def test_renaming_a_language_home_refreshes_llms_txt(multilingual):
+    writer, site, home, page, french_home, french_page = multilingual
+    republish(french_home, "Accueil")
+    assert "[Accueil](http://example.org/markdown/fr/index.md)" in read(
+        writer, "example.org/llms.txt"
+    )

@@ -78,7 +78,10 @@ never changes it. The [publish lifecycle](publish-lifecycle.md) rebuilds it in t
 request when a top-level page is published or revoked, or when it is missing; this
 reads a handful of entries from the database and opens no stored export (#69). It
 records the pages it names, and it is served only while each of them still has a
-current export, so a top-level page that turns private hides it at once.
+current export, so a top-level page that turns private hides it at once. With
+`WAGTAIL_I18N_ENABLED`, its top-level pages are the language homes
+(`host/en/index.md`, `host/fr/index.md`), so it is rebuilt when one of those is
+published, and a page below a language home changes only that home's index (#92).
 
 `IndexBatch` now finalises this file once per dirty site **after** root/directory
 indexes. Its returned records include the discovery record. `IndexGenerator.generate`

@@ -42,6 +42,14 @@ When a top-level page is published (its export is `host/page.md` or
 the top-level pages, so this is a handful of entries read from the database. Editing
 the home page, or any page below the top level, leaves `llms.txt` as it is.
 
+With `WAGTAIL_I18N_ENABLED`, each language tree has its own top level below its
+home page (`host/en/page.md`, `host/en/page/index.md`). Publishing a page there
+rebuilds that language home's index (`host/en/index.md`), which lists it (#92).
+`llms.txt` names the language homes, so it is rebuilt when one of them is
+published, not when a page below one is. The standalone root listing
+(`host/index.md`), which also names the language homes, waits for the next
+finalisation, like other standalone indexes.
+
 None of this reads the whole site (#90). An index finds the exports it lists from
 their paths in the database, then reads only those pages, and checks only the pages
 it names before it is saved. The root index of a site with thousands of posts lists
