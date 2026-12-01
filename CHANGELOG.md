@@ -261,6 +261,13 @@ versioning: [SemVer](https://semver.org/).
 
 ### Fixed
 
+- **On a multilingual site, publishing a top-level page now refreshes its
+  language's index** (#92). With `WAGTAIL_I18N_ENABLED`, a page at the top of a
+  language tree (`host/en/article.md`) was rebuilt alone, so `host/en/index.md` kept
+  its old title, and a new page wasn't listed, until the next `agentmd_generate`.
+  The language home's index is now rebuilt in the request, as the root index is
+  on a single-language site. `llms.txt` names the language homes, so it is still
+  rebuilt only when one of them changes. Single-language sites are unaffected.
 - **Publishing the home page, a section page or any top-level page no longer
   times out on a large site** (#90). Rebuilding its index, and `llms.txt` for a
   top-level page, read every page of the site twice inside the editor's request:

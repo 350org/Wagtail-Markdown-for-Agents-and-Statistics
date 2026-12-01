@@ -3,6 +3,7 @@
 import logging
 from functools import partial
 
+from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DEFAULT_DB_ALIAS, transaction
 from django.utils import timezone
@@ -287,53 +288,103 @@ def _routine_refresh(page_ids, captured, *, using):
 
 
 def _refresh_top_level(writer, generator, policy, site, done, page_ids):
-    """Keep llms.txt and the root index current when the top level changes (#69).
+    """Keep llms.txt and the top-level indexes current when the top level changes (#69).
 
-    Both name only the site's top-level pages, so a post never changes them and
-    this costs two small queries. When a top-level page was published or
-    changed path (a leaf that gained its first child, an index that lost its
-    last), or a revocation withdrew llms.txt, both are rebuilt, so neither keeps
-    a link to a path that has gone.
+    llms.txt and the root index name only the site's top-level pages, so a
+    post never changes them and this costs two small queries. When a
+    top-level page was published or changed path (a leaf that gained its
+    first child, an index that lost its last), or a revocation withdrew
+    llms.txt, both are rebuilt, so neither keeps a link to a path that has
+    gone.
+
+    With WAGTAIL_I18N_ENABLED each language tree has its own top level, under
+    its home page's index (``host/en/index.md``), while llms.txt and the root
+    listing name the language homes (#92). A change at a language's top level
+    rebuilds that language's index, as the root index is rebuilt on a
+    single-language site. Which pages an index lists follows from their export
+    paths (``directory_entries``), so the top level is decided from paths too:
+    a page a hook moved to the top level is listed there.
     """
     host = site.hostname
+    root_index = f"{host}/index.md"
     named = set()
     llms = None
     for path, lists in ExportArtifact.objects.filter(
-        scope__site_id=site.pk, logical_path__in=[f"{host}/llms.txt", f"{host}/index.md"]
+        scope__site_id=site.pk, logical_path__in=[f"{host}/llms.txt", root_index]
     ).values_list("logical_path", "lists"):
         named.update(lists or ())
         if path == f"{host}/llms.txt":
             llms = lists
-    # A top-level page's path is host/page.md or host/page/index.md; the root
-    # index itself is not one of llms.txt's entries.
-    top_level = any(
-        path != f"{host}/index.md"
-        and (path.count("/") == 1 or path == f"{host}/{path.split('/')[1]}/index.md")
-        for path in ExportArtifact.objects.filter(
-            scope__site_id=site.pk, page_id__in=page_ids
-        ).values_list("logical_path", flat=True)
+    changed = list(
+        ExportArtifact.objects.filter(scope__site_id=site.pk, page_id__in=page_ids).values_list(
+            "logical_path", flat=True
+        )
     )
+    # llms.txt and the root index list the exports directly below the host:
+    # the top-level pages, or with i18n the language homes.
+    top_level = any(_lists_directly(root_index, path) for path in changed)
+    languages = {
+        path: page_id
+        for path, page_id in _language_indexes(site).items()
+        if page_id not in done and any(_lists_directly(path, entry) for entry in changed)
+    }
     # llms.txt links the root index under a fixed label, so editing the home
     # page leaves it as it is.
     named.discard(site.root_page_id)
-    if llms is not None and not top_level and not named.intersection(page_ids):
+    if llms is not None and not top_level and not languages and not named.intersection(page_ids):
         return []
     results = []
     home = site.root_page.specific
+    homes = []
     if (
         home.pk not in done
         and policy.is_eligible(home)
-        and policy.relative_path(home) == f"{host}/index.md"
+        and policy.relative_path(home) == root_index
     ):
+        homes.append(home)
+    # Each language home whose top level changed, if its export is still at
+    # the path that lists it.
+    for page in Page.objects.filter(pk__in=languages.values()).specific().order_by("path"):
+        if policy.is_eligible(page) and languages.get(policy.relative_path(page)) == page.pk:
+            homes.append(page)
+    for page in homes:
         try:
-            results.append(generator.regenerate(home))
+            results.append(generator.regenerate(page))
         except PageRenderError as exc:
             if exc.reason not in {"unsupported_page", "empty_body"}:
                 raise
-    discovery = LlmsTxtGenerator(writer).generate(site.pk)
-    if discovery is not None:
-        results.append(discovery)
+    if llms is None or top_level or named.intersection(page_ids):
+        discovery = LlmsTxtGenerator(writer).generate(site.pk)
+        if discovery is not None:
+            results.append(discovery)
     return results
+
+
+def _lists_directly(index, path):
+    """Whether the index at ``index`` lists ``path`` as one of its own pages:
+    a leaf in its directory or the index of a directory just below it."""
+    directory = index.removesuffix("index.md")
+    if path == index or not path.startswith(directory):
+        return False
+    rest = path[len(directory) :]
+    return "/" not in rest or (rest.count("/") == 1 and rest.endswith("/index.md"))
+
+
+def _language_indexes(site):
+    """``{export path: page id}`` of the site's language homes, with i18n (#92).
+
+    These are the site's root page and its translations, each the top of one
+    language tree. Two queries at most, whatever the size of the site; none
+    on a single-language site.
+    """
+    if not getattr(settings, "WAGTAIL_I18N_ENABLED", False):
+        return {}
+    homes = Page.objects.filter(translation_key=site.root_page.translation_key).values("pk")
+    return dict(
+        ExportArtifact.objects.filter(scope__site_id=site.pk, page_id__in=homes).values_list(
+            "logical_path", "page_id"
+        )
+    )
 
 
 def _withdraw(writer, page_id, site_id):
