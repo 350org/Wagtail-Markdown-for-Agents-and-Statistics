@@ -1,3 +1,5 @@
+from time import perf_counter
+
 from django.core.management.base import BaseCommand, CommandError
 from wagtail.models import Site
 
@@ -22,6 +24,9 @@ from ..export_commands import (
 #: The writer rejects any build that a concurrent publication, revocation or
 #: aggregate update overtook; a long bulk run on a live site meets a few.
 BUILD_ATTEMPTS = 3
+
+#: How many of a site's slowest pages the run's summary names (#100).
+SLOWEST = 5
 
 
 class Command(BaseCommand):
@@ -62,6 +67,7 @@ class Command(BaseCommand):
             verify = options["verify_files"]
             page_ids = selection.pages_by_site.get(site.pk, ())
             decided = {}
+            timings = {}
             if len(page_ids) > BATCH_INSPECTION:
                 try:
                     decided = inspect_batch(site, page_ids, writer, verify_files=verify)
@@ -111,6 +117,7 @@ class Command(BaseCommand):
                     if path.endswith("/index.md"):
                         pending_indexes.append(page_id)
                         continue
+                    started = perf_counter()
                     try:
                         skipped = self._generate(batch, page_id, page, writer)
                     except PageRenderError as exc:
@@ -125,7 +132,10 @@ class Command(BaseCommand):
                             self.stdout.write(f"Page {page_id}: skipped ({skipped})")
                         else:
                             counts["generated"] += 1
-                            self.stdout.write(f"Page {page_id}: generated {path}")
+                            timings[page_id] = perf_counter() - started
+                            self.stdout.write(
+                                f"Page {page_id}: generated {path} ({timings[page_id]:.2f}s)"
+                            )
                 except Exception as exc:
                     counts["failed"] += 1
                     site_failed = True
@@ -142,6 +152,7 @@ class Command(BaseCommand):
             if site_failed:
                 counts["failed"] += len(pending_indexes)
                 counts["failed_scopes"] += 1
+                self._summarise(site, timings)
                 continue  # Never finalise a partially failed site's manifest.
             try:
                 if not batch.dirty and not self._discovery_current(writer, site):
@@ -153,14 +164,34 @@ class Command(BaseCommand):
                     state, _, _ = inspect_page(page_id, writer, verify_file=verify)
                     result = "generated" if state == "current" else "skipped"
                     counts[result] += 1
-                    self.stdout.write(f"Page {page_id}: {result}")
+                    # Index pages are built when the site is finalised.
+                    seconds = batch.generator.timings.get(page_id)
+                    if result == "generated" and seconds is not None:
+                        timings[page_id] = seconds
+                        self.stdout.write(f"Page {page_id}: {result} ({seconds:.2f}s)")
+                    else:
+                        self.stdout.write(f"Page {page_id}: {result}")
             except Exception as exc:
                 counts["failed"] += len(pending_indexes)
                 counts["failed_scopes"] += 1
                 self.stderr.write(f"Site {site.hostname}: discovery failed ({exc})")
+            self._summarise(site, timings)
         report(self, counts, dry_run=dry_run)
         if counts["failed"] or counts["failed_scopes"]:
             raise CommandError("Export generation failed; see page/site results above.")
+
+    def _summarise(self, site, timings):
+        """Say where a site's build time went: its average per generated page
+        and its slowest pages (#100). Pages skipped as current are not timed,
+        so a run that changed nothing says nothing."""
+        if not timings:
+            return
+        average = sum(timings.values()) / len(timings)
+        slowest = sorted(timings.items(), key=lambda item: (-item[1], item[0]))[:SLOWEST]
+        self.stdout.write(
+            f"{site.hostname}: {average:.2f}s per page on average. Slowest: "
+            + ", ".join(f"{page_id} ({seconds:.2f}s)" for page_id, seconds in slowest)
+        )
 
     @staticmethod
     def _discovery_current(writer, site):

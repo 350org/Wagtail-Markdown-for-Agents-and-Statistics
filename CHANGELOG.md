@@ -64,6 +64,13 @@ versioning: [SemVer](https://semver.org/).
 
 ### Added
 
+- **`agentmd_generate` reports build times** (#100). Each generated page's line ends
+  with its build time, such as `Page 123: generated example.org/about.md (0.42s)`,
+  and each site ends with its average time per page and its five slowest pages:
+  `example.org: 0.04s per page on average. Slowest: 123 (0.42s), …`. Index pages are
+  timed during the site's finalisation. Pages skipped as current aren't timed, so a
+  run that changes nothing stays quiet. Ported from Markdown for Agents and
+  Statistics (WordPress) 1.8.1.
 - `scripts/agent_signals_drift.py` compares the registry with an agent-signals
   `agents.json` and its conformance cases, and fails on any difference that
   `data/agent-signals-differences.json` doesn't list (#93). agent-signals' conformance
