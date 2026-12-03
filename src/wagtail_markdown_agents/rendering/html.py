@@ -7,7 +7,9 @@ fences and spacing, and the conversion hooks apply to each. markdownify drops
 ``<template>`` is dropped the same way; the tests pin that behaviour. An
 ``<iframe>`` with a web address becomes a link to it (#82). An image with no
 source to fetch (``src="#"``) and an ``<a>`` without ``href`` that only runs a
-script are dropped (#83).
+script are dropped (#83). Text is escaped so it renders back as the page shows
+it: markdownify's ``*`` and ``_``, plus backticks and a ``<`` that would open
+raw HTML; bold or italic around punctuation only loses its markers (#101).
 
 Hooks (Wagtail's ``hooks.register``; run by ``order``, then registration order):
 
@@ -102,6 +104,30 @@ def _code_language(pre) -> str | None:
 
 
 class _Converter(MarkdownConverter):
+    def escape(self, text, parent_tags):
+        # markdownify escapes * and _ in text. Two more characters change how
+        # a CommonMark renderer reads prose (#101): a backtick opens a code
+        # span, and a "<" written as text before a letter, "/", "!" or "?"
+        # passes through as raw HTML, so "<tag>" vanishes and "<code>" turns
+        # what follows into code. Code and <pre> text never reach here.
+        # markdownify's escape_misc would cover both, but also escapes "=",
+        # "&", "1." and "[" on every page for these rare cases.
+        text = super().escape(text, parent_tags)
+        return _RAW_HTML_START.sub(r"\\<", text.replace("`", r"\`"))
+
+    def convert_b(self, el, text, parent_tags):
+        if _has_no_words(text, parent_tags):
+            return text
+        return super().convert_b(el, text, parent_tags)
+
+    def convert_em(self, el, text, parent_tags):
+        if _has_no_words(text, parent_tags):
+            return text
+        return super().convert_em(el, text, parent_tags)
+
+    convert_strong = convert_b
+    convert_i = convert_em
+
     def convert_a(self, el, text, parent_tags):
         # Markdown link text may only hold inline content. A link that wraps a
         # whole card (image, heading, tags, summary) would otherwise put blank
@@ -176,6 +202,21 @@ class _Converter(MarkdownConverter):
         before = " " if _touches_text(el.previous_sibling, at_end=True) else ""
         after = " " if _touches_text(el.next_sibling, at_end=False) else ""
         return f"{before}{markdown}{after}"
+
+
+# A "<" that CommonMark would read as the start of a tag, closing tag, comment,
+# declaration or processing instruction.
+_RAW_HTML_START = re.compile(r"<(?=[A-Za-z/!?])")
+
+
+def _has_no_words(text, parent_tags) -> bool:
+    """Whether bold or italic text holds no letter or digit: punctuation, symbols, spaces.
+
+    Its markers would carry no meaning, and after a letter they can't open:
+    ``wrong**.**`` renders with literal asterisks (#101). The text is kept
+    without them, spaces included, so ``one<b> </b>two`` keeps its word break.
+    """
+    return "_noformat" not in parent_tags and not any(char.isalnum() for char in text)
 
 
 def _is_scripted_control(el) -> bool:

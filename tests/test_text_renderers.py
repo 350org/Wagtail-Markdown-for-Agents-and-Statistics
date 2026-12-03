@@ -6,6 +6,8 @@ via the fallback (#12), so they need no special case here.
 """
 
 import pytest
+from bs4 import BeautifulSoup
+from markdown_it import MarkdownIt
 from wagtail import blocks
 from wagtail.images import get_image_model
 from wagtail.images.tests.utils import get_test_image_file
@@ -57,8 +59,83 @@ def test_script_and_style_are_removed_with_their_content():
 
 def test_entities_and_unicode_are_preserved():
     assert rich("<p>Caf&eacute; &amp; &lt;tag&gt; — “quotes” 🌍 naïve</p>") == (
-        "Café & <tag> — “quotes” 🌍 naïve"
+        "Café & \\<tag> — “quotes” 🌍 naïve"
     )
+
+
+# Rich text: Markdown that renders back to the page's text (#101)
+
+
+def page_text(html):
+    return BeautifulSoup(html, "html.parser").get_text()
+
+
+def rendered_text(markdown):
+    """The text a CommonMark renderer shows for ``markdown``."""
+    html = MarkdownIt("commonmark").render(markdown)
+    return BeautifulSoup(html, "html.parser").get_text().strip()
+
+
+@pytest.mark.parametrize(
+    ("html", "expected"),
+    [
+        # Literal backticks in prose would open a code span.
+        ("<p>Use the `npm` command.</p>", "Use the \\`npm\\` command."),
+        # A tag written as text would pass through as raw HTML.
+        (
+            "<p>Inline &lt;code&gt; tag. Café &amp; &lt;tag&gt;</p>",
+            "Inline \\<code> tag. Café & \\<tag>",
+        ),
+        ("<p>Close &lt;/div&gt; and &lt;!-- note --&gt;</p>", "Close \\</div> and \\<!-- note -->"),
+        ("<p>A &lt;?php tag</p>", "A \\<?php tag"),
+        # Emphasis around punctuation only can't open after a letter: literal **.
+        ("<p>That was wrong<strong>.</strong> Then</p>", "That was wrong. Then"),
+        ("<p>One<em>,</em> two<b>!?</b></p>", "One, two!?"),
+    ],
+)
+def test_markdown_renders_back_to_the_page_text(html, expected):
+    markdown = rich(html)
+
+    assert markdown == expected
+    assert rendered_text(markdown) == page_text(html)
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<p>a &lt; b, x&lt;3 and 1 &lt;= 2 -&gt; c</p>",
+        "<p>Read the <strong>Note:</strong> and <em>this</em>.</p>",
+    ],
+)
+def test_text_that_already_renders_back_gets_no_new_escapes(html):
+    markdown = rich(html)
+
+    assert "\\" not in markdown
+    assert rendered_text(markdown) == page_text(html)
+
+
+def test_emphasis_around_words_is_kept():
+    assert rich("<p>Read the <strong>Note:</strong> first<em>.</em></p>") == (
+        "Read the **Note:** first."
+    )
+
+
+def test_emphasis_around_a_space_keeps_the_word_break():
+    assert rich("<p>one<b> </b>two</p>") == "one two"
+
+
+def test_code_is_not_escaped():
+    html = (
+        "<p>Run <code>a &lt;b&gt; `x`</code></p><pre><code>&lt;div&gt;`y`&lt;/div&gt;</code></pre>"
+    )
+
+    assert rich(html) == "Run `` a <b> `x` ``\n\n```\n<div>`y`</div>\n```"
+
+
+def test_link_text_is_escaped_like_other_text():
+    html = '<p><a href="https://example.org/">The `ls` &lt;cmd&gt;</a></p>'
+
+    assert rich(html) == "[The \\`ls\\` \\<cmd>](https://example.org/)"
 
 
 def test_code_block_keeps_whitespace_and_language_hint():
@@ -217,6 +294,12 @@ def test_char_block_text_escapes_markdown_emphasis():
     block = blocks.CharBlock()
 
     assert render_block(block, "5 * 3 = 15 in snake_case", {}) == "5 \\* 3 = 15 in snake\\_case"
+
+
+def test_char_block_text_escapes_backticks_and_tags():
+    block = blocks.CharBlock()
+
+    assert render_block(block, "Type `make` in <body>", {}) == "Type \\`make\\` in \\<body>"
 
 
 def test_text_block_keeps_line_breaks_and_paragraphs():

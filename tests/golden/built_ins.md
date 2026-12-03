@@ -2,7 +2,7 @@ Keep it in the ground
 
 ## Why now
 
-Join the **global** *movement* at [Example](https://example.org/). Café & <tag> — “quotes” 🌍
+Join the **global** *movement* at [Example](https://example.org/). Café & \<tag> — “quotes” 🌍
 
 - one
 - two

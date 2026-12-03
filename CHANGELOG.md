@@ -261,6 +261,19 @@ versioning: [SemVer](https://semver.org/).
 
 ### Fixed
 
+- **Exported text renders back as the page shows it** (#101). Three kinds of text
+  converted to Markdown that a CommonMark renderer reads differently:
+  - a literal backtick in prose opened a code span, so it is now escaped (`` \` ``);
+  - a tag written as text, such as `&lt;tag&gt;` in the HTML, passed through as raw
+    HTML and vanished, or turned the following text into code. A `<` before a
+    letter, `/`, `!` or `?` is now escaped (`\<tag>`);
+  - bold or italic around punctuation only, such as `wrong<strong>.</strong>`,
+    exported as `wrong**.**`, which renders with literal asterisks. It now exports
+    without the markers (`wrong.`), as does bold or italic around symbols or spaces.
+
+  Code spans and code blocks are unchanged. Run `agentmd_generate --force` after
+  upgrading to rewrite existing exports. The WordPress plugin has the same three
+  (chancery-lane-project/wp-mfa-plugin#59).
 - **On a multilingual site, publishing a top-level page now refreshes its
   language's index** (#92). With `WAGTAIL_I18N_ENABLED`, a page at the top of a
   language tree (`host/en/article.md`) was rebuilt alone, so `host/en/index.md` kept
