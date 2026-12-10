@@ -116,6 +116,9 @@ the caller has just read instead of reading it again. Pass `reading=page_ids` (t
 `begin` or `begin_site`) when that digest came from `site_freshness(site_id,
 page_ids)`: the commit-time check then reads only those pages, not the whole site.
 Routine index rebuilds and `llms.txt` use it with the pages they name (#90).
+A whole-site reading gives that digest for any pages without reading them again:
+`fresh.reading_state(page_ids)`. Finalisation uses it so each index checks only the
+pages it names when it commits (#106).
 Ordinary changes to images, snippets and external settings still need the rebuild
 procedure in the [publish lifecycle guide](publish-lifecycle.md).
 

@@ -119,3 +119,91 @@ def test_export_republished_after_listing_aborts_the_index_build(setup, monkeypa
     with pytest.raises(StaleBuild, match="listed exports"):
         IndexGenerator(writer).generate(site.pk)
     assert not writer.exists("example.org/section/index.md")
+
+
+def whole_site_scans(writer, site, monkeypatch):
+    """Finalise the site, counting its readings of every page of it (#106).
+
+    Patched in a context: ``monkeypatch.undo()`` would also undo the suite's
+    autouse settings (MANIFEST on), changing what finalisation builds.
+    """
+    scans = []
+    original_snapshot = SiteSnapshot.__init__
+
+    def snapshot(self, site, page_ids=None):
+        if page_ids is None:
+            scans.append(site.pk)
+        original_snapshot(self, site, page_ids)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SiteSnapshot, "__init__", snapshot)
+        batch = IndexBatch(writer)
+        batch.mark_dirty(site.pk)
+        batch.finalise()
+    return len(scans)
+
+
+@pytest.mark.parametrize("setup", ["filesystem"], indirect=True)
+def test_whole_site_readings_do_not_grow_with_index_pages(setup, monkeypatch):
+    # Each index page read the whole site when it was committed, about 5s
+    # per index page on a site of 9,400 pages (#106). It now checks the
+    # pages it names; the finalisation's own whole-site readings are fixed.
+    writer, site, home = setup
+    build(writer, home, sections=2, leaves=1)
+    few = whole_site_scans(writer, site, monkeypatch)
+    build_more = [article(home, f"more-{number}") for number in range(6)]
+    for number, section in enumerate(build_more):
+        writer.generate(article(section, f"m{number}-leaf"))
+    many = whole_site_scans(writer, site, monkeypatch)
+    assert many == few, (few, many)
+
+
+@pytest.mark.parametrize("setup", ["filesystem"], indirect=True)
+def test_listed_page_changing_while_its_index_renders_aborts_the_index(setup, monkeypatch):
+    # A change that does not go through the writer (here a new publication
+    # time, with no export) leaves the content version alone. The index
+    # names the page, so its commit check still sees the change (#106).
+    from django.utils import timezone
+    from wagtail.models import Page
+
+    from wagtail_markdown_agents.export import indexes
+
+    writer, site, home = setup
+    section = article(home, "section")
+    leaf = article(section, "leaf")
+    writer.generate(leaf)
+    original_render = indexes.render_page
+
+    def render_page(page, **kwargs):
+        if page.pk == section.pk:
+            Page.objects.filter(pk=leaf.pk).update(last_published_at=timezone.now())
+        return original_render(page, **kwargs)
+
+    monkeypatch.setattr(indexes, "render_page", render_page)
+    with pytest.raises(StaleBuild):
+        IndexGenerator(writer).generate(site.pk)
+    assert not writer.exists("example.org/section/index.md")
+
+
+@pytest.mark.parametrize("setup", ["filesystem"], indirect=True)
+def test_whole_site_reading_digests_a_named_reading_as_reading_it_would(setup):
+    # Finalisation reads the site once and derives each index's named state
+    # from it, so the commit check compares like with like (#106).
+    from wagtail.models import Page
+
+    from wagtail_markdown_agents.export.state import site_freshness
+
+    writer, site, home = setup
+    section = article(home, "section")
+    leaf = article(section, "leaf")
+    draft = article(section, "draft")
+    draft.unpublish()
+    root = Page.get_first_root_node()
+    fresh = site_freshness(site.pk)
+    for named in (
+        [section.pk],
+        [section.pk, leaf.pk, home.pk],
+        [leaf.pk, draft.pk, root.pk, 999999],
+        [],
+    ):
+        assert fresh.reading_state(named) == site_freshness(site.pk, named).state, named

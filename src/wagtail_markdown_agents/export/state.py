@@ -76,6 +76,22 @@ class SiteFreshness:
     # Each current page's export path and state, as the digest read them.
     pages: dict = field(default_factory=dict, compare=False)
 
+    def reading_state(self, page_ids):
+        """``site_freshness(site, page_ids).state`` as of this reading.
+
+        A whole-site reading already holds each page's state, so a build that
+        checks only the pages it names at commit can take its baseline from
+        here instead of reading those pages again (#106).
+        """
+        return _state_digest(
+            self.site,
+            [
+                [page_id, *self.pages[page_id]]
+                for page_id in sorted(set(page_ids))
+                if page_id in self.pages
+            ],
+        )
+
     @cached_property
     def metadata(self):
         """The site's own details, as :func:`site_metadata` digests them."""
@@ -162,15 +178,24 @@ def site_freshness(site_id, page_ids=None):
         except StaleBuild:
             continue
         states.append([page.pk, path, state])
-    state = digest(
+    return SiteFreshness(
+        site,
+        snapshot,
+        config,
+        _state_digest(site, states),
+        {page_id: (path, page) for page_id, path, page in states},
+    )
+
+
+def _state_digest(site, states):
+    """The digest of a reading: the site's details and ``[page_id, path, state]``
+    for each page read, in page ID order."""
+    return digest(
         {
             "site": [site.pk, site.hostname, site.port, site.root_page_id, site.site_name],
             "llms_description": get_setting("LLMS_TXT_DESCRIPTION"),
             "pages": states,
         }
-    )
-    return SiteFreshness(
-        site, snapshot, config, state, {page_id: (path, page) for page_id, path, page in states}
     )
 
 
