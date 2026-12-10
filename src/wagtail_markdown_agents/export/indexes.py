@@ -111,13 +111,26 @@ class IndexGenerator:
         )
         for path, page in candidates:
             started = perf_counter()
-            token = self.writer.begin(page, depends_on_site=True, dependency_state=baseline)
-            self._check_listing(token, listed_version)
+            published = _published_page(page)
             navigation, linked = "", ()
             if path.endswith("/index.md"):
                 navigation, linked = self._navigation(
-                    site, path, _published_page(page), sort_entries(listed.values())
+                    site, path, published, sort_entries(listed.values())
                 )
+            # Commit checks the pages this document names, as routine
+            # publication does (#90), against this batch's reading of them:
+            # a whole-site check per index cost ~5s at 9,400 pages (#106).
+            # The root index's commit below still checks the whole site.
+            hierarchy = frontmatter.hierarchy_page_ids(published)
+            named = [entry.page_id for entry in linked] + hierarchy
+            reading = [page.pk, *named]
+            token = self.writer.begin(
+                page,
+                depends_on_site=True,
+                dependency_state=fresh.reading_state(reading),
+                reading=reading,
+            )
+            self._check_listing(token, listed_version)
             try:
                 content = render_page(
                     page,
@@ -132,11 +145,7 @@ class IndexGenerator:
                     raise
                 continue
             record = self.writer.publish(
-                token,
-                content,
-                replace_index=path.endswith("/index.md"),
-                lists=[entry.page_id for entry in linked]
-                + frontmatter.hierarchy_page_ids(_published_page(page)),
+                token, content, replace_index=path.endswith("/index.md"), lists=named
             )
             self.timings[record.page_id] = perf_counter() - started
             listed_version += 1
@@ -157,10 +166,12 @@ class IndexGenerator:
                 scope__site_id=site_id, logical_path=path, page_id__isnull=False
             ).exists():
                 continue  # A page's complete document owns this slot.
-            token = self.writer.begin_site(site_id, path)
-            self._check_state(token.source_state, baseline)
-            self._check_listing(token, listed_version)
             navigation, linked = self._navigation(site, path, None, entries)
+            # Like a page index, it reads only the pages it lists (#106).
+            reading = [entry.page_id for entry in linked]
+            token = self.writer.begin_site(site_id, path, reading=reading)
+            self._check_state(token.source_state, fresh.reading_state(reading))
+            self._check_listing(token, listed_version)
             metadata = {"title": "Markdown exports", "count": len(linked)}
             if directory == site.hostname:
                 metadata["okf_version"] = OKF_VERSION

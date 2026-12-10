@@ -8,6 +8,16 @@ versioning: [SemVer](https://semver.org/).
 
 ### Changed
 
+- **Finalisation no longer reads the whole site for each index page** (#106). When it
+  committed, each index page `agentmd_generate` rebuilt read every page of the site:
+  about 5s per index page on a site of 9,400 pages, with the site's lock held. Each
+  index now checks only itself, the pages it lists and its hierarchy pages, as
+  routine publication has since #90, against the reading the finalisation started
+  from. Standalone directory indexes do the same. The site's root index still
+  checks the whole site, so a change anywhere during finalisation still aborts it
+  for a retry. New `SiteFreshness.reading_state(page_ids)` gives a named reading's
+  digest from a whole-site reading.
+
 - **Agent registry `2026-11-27.2` holds exactly agent-signals revision 6's entries**
   (release v0.4.1), active and retired, with the same labels, operators, purposes,
   kinds, retirement and serving (#93). Only the matching method differs: product

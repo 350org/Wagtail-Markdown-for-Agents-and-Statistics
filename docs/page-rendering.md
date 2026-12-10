@@ -119,8 +119,9 @@ itself. The
 its navigation hook can explicitly suppress a duplicate authored listing. The
 `root_index=True` assembly flag adds the package `OKF_VERSION` to frontmatter. The
 generator also passes `freshness=`, its reading of the site, so that checking the
-links in a listing doesn't read the site again for each target; its publication
-still checks the site's state when it commits (#66).
+links in a listing doesn't read the site again for each target. Each index's
+publication checks, when it commits, the pages it names against that reading
+(#106); the site's root index still checks the whole site (#66).
 
 Implemented: ordered fields, published revision selection, block/conversion hooks,
 page hook, heading control, frontmatter hooks, internal links and serialisation.
